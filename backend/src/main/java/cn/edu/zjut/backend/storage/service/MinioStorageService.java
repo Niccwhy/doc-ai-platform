@@ -3,6 +3,7 @@ package cn.edu.zjut.backend.storage.service;
 import cn.edu.zjut.backend.config.MinioProperties;
 import cn.edu.zjut.backend.exception.BizException;
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
@@ -45,6 +46,17 @@ public class MinioStorageService {
                     .build());
         } catch (Exception exception) {
             throw new BizException(500, "对象存储清理失败: " + objectKey, exception);
+        }
+    }
+
+    public InputStream getObject(String objectKey) {
+        try {
+            return minioClient.getObject(GetObjectArgs.builder()
+                    .bucket(minioProperties.getBucket())
+                    .object(objectKey)
+                    .build());
+        } catch (Exception exception) {
+            throw new BizException(500, "从对象存储读取文件失败: " + objectKey, exception);
         }
     }
 

@@ -1,5 +1,26 @@
 # 数据库变更日志
 
+## 2026-12-02 - 任务类型与名称字段调整
+
+- 任务类型由 `EXTRACT`/`FILL` 合并为 `EXTRACT_FILL`，保留 `EDIT_DOC`；更新 `chk_task_type`，目标库无业务数据，无需转换存量行。
+- `task` 直接增加非空 `task_name` 和可空 `description`；目标库无业务数据，无需回填名称。
+- 删除用于持久化任务物理导出物的 `result_doc_id` 外键及字段；保留 `result_editable_doc_id`。
+- 同一脚本还包含 `NEEDS_RERUN` 状态约束和 `document_block.embedding` 的 1024 维调整。
+- 迁移脚本：`sql/03_document_and_task_migration.sql`
+
+## 2026-11-30 - pgvector Embedding 维度调整
+
+- `document_block.embedding` 从 `vector(1536)` 调整为 `vector(1024)`，并按新维度重建 HNSW 余弦索引。
+- 迁移时清空旧向量，避免将旧模型向量误用于新模型；现有文档需要重新向量化。
+- 迁移脚本：`sql/03_document_and_task_migration.sql`
+
+## 2026-11-28 - 文件版本追加与任务失效
+
+- `task.status` 增加 `NEEDS_RERUN`，用于标记依赖旧版本且需重新执行的任务。
+- 结果有效性统一由所属任务状态判断，不为 `extract_result` 单独增加有效性字段；版本追加后保留历史产物关联以供追溯。
+- 版本追加只使用用户指定的 `documentId`，不基于 SHA-256 自动判断文件归属。
+- 迁移脚本：`sql/03_document_and_task_migration.sql`
+
 ## 2026-11-23 - 部门内文件 SHA-256 去重约束
 
 - 为 `document_version` 增加 `dept_id` 字段，并通过外键关联 `sys_dept.id`。

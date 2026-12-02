@@ -6,7 +6,9 @@ import cn.edu.zjut.backend.document.entity.DocumentVersion;
 import cn.edu.zjut.backend.document.mapper.DocumentMapper;
 import cn.edu.zjut.backend.document.mapper.DocumentVersionMapper;
 import cn.edu.zjut.backend.document.service.DocumentPersistenceService;
+import cn.edu.zjut.backend.document.service.DocumentVersionService;
 import cn.edu.zjut.backend.document.service.DocumentUploadService;
+import cn.edu.zjut.backend.parsing.service.DocumentParsingService;
 import cn.edu.zjut.backend.exception.BizException;
 import cn.edu.zjut.backend.security.TenantAccessChecker;
 import cn.edu.zjut.backend.security.UserContext;
@@ -54,13 +56,19 @@ class DocumentUploadServiceTest {
     @Mock
     private TenantAccessChecker tenantAccessChecker;
 
+    @Mock
+    private DocumentVersionService documentVersionService;
+
+    @Mock
+    private DocumentParsingService documentParsingService;
+
     private DocumentUploadService documentUploadService;
 
     @BeforeEach
     void setUp() {
         documentUploadService = new DocumentUploadService(
             documentMapper, documentVersionMapper, documentPersistenceService,
-            minioStorageService, tenantAccessChecker);
+            documentVersionService, documentParsingService, minioStorageService, tenantAccessChecker);
         UserContextHolder.set(new UserContext(9L, 3L, "alice", "DISPATCHER"));
     }
 
@@ -90,6 +98,7 @@ class DocumentUploadServiceTest {
 
         ArgumentCaptor<DocumentVersion> versionCaptor = ArgumentCaptor.forClass(DocumentVersion.class);
         verify(documentPersistenceService).save(any(Document.class), versionCaptor.capture());
+        verify(documentParsingService).parseAsync(200L);
         DocumentVersion savedVersion = versionCaptor.getValue();
         assertThat(savedVersion.getSha256()).hasSize(64);
         assertThat(savedVersion.getIsCurrent()).isEqualTo(1);
@@ -140,6 +149,32 @@ class DocumentUploadServiceTest {
     }
 
     @Test
+    void shouldAppendVersionToUserSelectedDocument() {
+        Document target = new Document();
+        target.setId(50L);
+        target.setDeptId(3L);
+
+        DocumentVersion appended = new DocumentVersion();
+        appended.setId(70L);
+        appended.setDocumentId(50L);
+        appended.setVersionNo(2);
+
+        when(documentVersionService.findTargetDocument(3L, 50L)).thenReturn(target);
+        when(documentVersionService.append(eq(target), any(DocumentVersion.class))).thenReturn(appended);
+
+        UploadDocumentResponse response = documentUploadService.upload(
+                pdfFile("合同v2.pdf"), "SOURCE", "NEW_VERSION", 50L);
+
+        assertThat(response.documentId()).isEqualTo(50L);
+        assertThat(response.versionId()).isEqualTo(70L);
+        assertThat(response.versionNo()).isEqualTo(2);
+        assertThat(response.duplicate()).isFalse();
+        verify(documentPersistenceService, never()).save(any(Document.class), any(DocumentVersion.class));
+        verify(documentVersionService).append(eq(target), any(DocumentVersion.class));
+        verify(documentParsingService).parseAsync(70L);
+    }
+
+    @Test
     void shouldRejectEmptyFile() {
         MockMultipartFile emptyFile = new MockMultipartFile(
                 "file", "empty.pdf", "application/pdf", new byte[0]);
@@ -149,7 +184,8 @@ class DocumentUploadServiceTest {
 
         assertThat(exception).isNotNull();
         assertThat(exception.getCode()).isEqualTo(400);
-        verifyNoInteractions(documentMapper, documentVersionMapper, documentPersistenceService, minioStorageService);
+        verifyNoInteractions(documentMapper, documentVersionMapper, documentPersistenceService,
+            documentParsingService, minioStorageService);
     }
 
     @Test
@@ -208,6 +244,7 @@ class DocumentUploadServiceTest {
         ArgumentCaptor<Document> documentCaptor = ArgumentCaptor.forClass(Document.class);
         ArgumentCaptor<DocumentVersion> versionCaptor = ArgumentCaptor.forClass(DocumentVersion.class);
         verify(documentPersistenceService).save(documentCaptor.capture(), versionCaptor.capture());
+        verify(documentParsingService).parseAsync(200L);
         assertThat(documentCaptor.getValue().getSourceType()).isEqualTo("EMAIL");
         assertThat(documentCaptor.getValue().getFileCategory()).isEqualTo("SOURCE");
         assertThat(versionCaptor.getValue().getStorageKey()).startsWith("dept/3/source/");

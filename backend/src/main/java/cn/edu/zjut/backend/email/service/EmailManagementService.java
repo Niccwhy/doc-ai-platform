@@ -108,6 +108,11 @@ public class EmailManagementService {
     }
 
     public List<UploadDocumentResponse> importAttachments(Long emailId, List<Long> attachmentIds) {
+        return importAttachments(emailId, attachmentIds, "NEW_DOCUMENT", null);
+    }
+
+    public List<UploadDocumentResponse> importAttachments(Long emailId, List<Long> attachmentIds,
+                                                          String uploadMode, Long targetDocumentId) {
         UserContext user = requireEmailOperator();
         EmailMessage message = findMessage(emailId, user.deptId());
         if (IGNORED.equals(message.getStatus())) {
@@ -151,7 +156,7 @@ public class EmailManagementService {
                 }
                 String fileName = FileNameUtils.sanitize(content.fileName(), DEFAULT_FILE_NAME);
                 UploadDocumentResponse document = documentUploadService.uploadEmailAttachment(
-                        fileName, content.contentType(), content.content());
+                        fileName, content.contentType(), content.content(), uploadMode, targetDocumentId);
                 attachment.setStatus(IMPORTED);
                 attachment.setDocumentVersionId(document.versionId());
                 emailAttachmentMapper.updateById(attachment);

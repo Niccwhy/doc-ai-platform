@@ -3,11 +3,13 @@ package cn.edu.zjut.backend.document.service;
 import cn.edu.zjut.backend.common.FileNameUtils;
 import cn.edu.zjut.backend.common.Sha256Utils;
 import cn.edu.zjut.backend.document.dto.UploadDocumentResponse;
+import cn.edu.zjut.backend.document.dto.UploadMode;
 import cn.edu.zjut.backend.document.entity.Document;
 import cn.edu.zjut.backend.document.entity.DocumentVersion;
 import cn.edu.zjut.backend.document.mapper.DocumentMapper;
 import cn.edu.zjut.backend.document.mapper.DocumentVersionMapper;
 import cn.edu.zjut.backend.exception.BizException;
+import cn.edu.zjut.backend.parsing.service.DocumentParsingService;
 import cn.edu.zjut.backend.security.TenantAccessChecker;
 import cn.edu.zjut.backend.security.UserContext;
 import cn.edu.zjut.backend.security.UserContextHolder;
@@ -39,10 +41,17 @@ public class DocumentUploadService {
     private final DocumentMapper documentMapper;
     private final DocumentVersionMapper documentVersionMapper;
     private final DocumentPersistenceService documentPersistenceService;
+    private final DocumentVersionService documentVersionService;
+    private final DocumentParsingService documentParsingService;
     private final MinioStorageService minioStorageService;
     private final TenantAccessChecker tenantAccessChecker;
 
     public UploadDocumentResponse upload(MultipartFile file, String fileCategory) {
+        return upload(file, fileCategory, "NEW_DOCUMENT", null);
+    }
+
+    public UploadDocumentResponse upload(MultipartFile file, String fileCategory,
+                                        String uploadMode, Long targetDocumentId) {
         UserContext userContext = UserContextHolder.getRequired();
         tenantAccessChecker.requireAnyRole("ADMIN", "DISPATCHER");
         tenantAccessChecker.requireSameDepartment(userContext.deptId());
@@ -55,10 +64,15 @@ public class DocumentUploadService {
             fileName = fileName.substring(fileName.length() - MAX_FILE_NAME_LENGTH);
         }
         String sha256 = Sha256Utils.hash(file);
-
-        UploadDocumentResponse duplicateResponse = findDuplicate(userContext.deptId(), sha256);
-        if (duplicateResponse != null) {
-            return duplicateResponse;
+        UploadMode mode = normalizeUploadMode(uploadMode);
+        Document targetDocument = null;
+        if (mode == UploadMode.NEW_VERSION) {
+            targetDocument = documentVersionService.findTargetDocument(userContext.deptId(), targetDocumentId);
+        } else {
+            UploadDocumentResponse duplicateResponse = findDuplicate(userContext.deptId(), sha256);
+            if (duplicateResponse != null) {
+                return duplicateResponse;
+            }
         }
 
         String storageKey = buildStorageKey(userContext.deptId(), category, fileName);
@@ -69,12 +83,14 @@ public class DocumentUploadService {
         }
 
         try {
-            Document document = new Document();
-            document.setDeptId(userContext.deptId());
-            document.setUploaderId(userContext.userId());
-            document.setFileName(fileName);
-            document.setFileCategory(category);
-            document.setSourceType("WEB");
+            Document document = mode == UploadMode.NEW_VERSION ? targetDocument : new Document();
+            if (mode == UploadMode.NEW_DOCUMENT) {
+                document.setDeptId(userContext.deptId());
+                document.setUploaderId(userContext.userId());
+                document.setFileName(fileName);
+                document.setFileCategory(category);
+                document.setSourceType("WEB");
+            }
 
             DocumentVersion version = new DocumentVersion();
             version.setDeptId(userContext.deptId());
@@ -84,8 +100,11 @@ public class DocumentUploadService {
             version.setStorageKey(storageKey);
             version.setParseStatus("UPLOADED");
             version.setIsCurrent(1);
-            DocumentVersion savedVersion = documentPersistenceService.save(document, version);
+            DocumentVersion savedVersion = mode == UploadMode.NEW_VERSION
+                    ? documentVersionService.append(document, version)
+                    : documentPersistenceService.save(document, version);
 
+                scheduleParsing(savedVersion);
             return toResponse(document, savedVersion, false);
         } catch (RuntimeException exception) {
             boolean duplicateConflict = isDuplicateConflict(exception);
@@ -109,6 +128,11 @@ public class DocumentUploadService {
 
     public UploadDocumentResponse uploadEmailAttachment(String originalFileName, String contentType,
                                                          byte[] content) {
+        return uploadEmailAttachment(originalFileName, contentType, content, "NEW_DOCUMENT", null);
+    }
+
+    public UploadDocumentResponse uploadEmailAttachment(String originalFileName, String contentType,
+                                                         byte[] content, String uploadMode, Long targetDocumentId) {
         UserContext userContext = UserContextHolder.getRequired();
         tenantAccessChecker.requireAnyRole("ADMIN", "DISPATCHER");
         tenantAccessChecker.requireSameDepartment(userContext.deptId());
@@ -126,20 +150,28 @@ public class DocumentUploadService {
         } catch (IOException exception) {
             throw new BizException(500, "读取邮件附件失败", exception);
         }
-        UploadDocumentResponse duplicateResponse = findDuplicate(userContext.deptId(), sha256);
-        if (duplicateResponse != null) {
-            return duplicateResponse;
+        UploadMode mode = normalizeUploadMode(uploadMode);
+        Document targetDocument = null;
+        if (mode == UploadMode.NEW_VERSION) {
+            targetDocument = documentVersionService.findTargetDocument(userContext.deptId(), targetDocumentId);
+        } else {
+            UploadDocumentResponse duplicateResponse = findDuplicate(userContext.deptId(), sha256);
+            if (duplicateResponse != null) {
+                return duplicateResponse;
+            }
         }
 
         String storageKey = buildStorageKey(userContext.deptId(), "SOURCE", fileName);
         minioStorageService.putObject(storageKey, new ByteArrayInputStream(content), content.length, contentType);
         try {
-            Document document = new Document();
-            document.setDeptId(userContext.deptId());
-            document.setUploaderId(userContext.userId());
-            document.setFileName(fileName);
-            document.setFileCategory("SOURCE");
-            document.setSourceType("EMAIL");
+            Document document = mode == UploadMode.NEW_VERSION ? targetDocument : new Document();
+            if (mode == UploadMode.NEW_DOCUMENT) {
+                document.setDeptId(userContext.deptId());
+                document.setUploaderId(userContext.userId());
+                document.setFileName(fileName);
+                document.setFileCategory("SOURCE");
+                document.setSourceType("EMAIL");
+            }
 
             DocumentVersion version = new DocumentVersion();
             version.setDeptId(userContext.deptId());
@@ -149,7 +181,10 @@ public class DocumentUploadService {
             version.setStorageKey(storageKey);
             version.setParseStatus("UPLOADED");
             version.setIsCurrent(1);
-            DocumentVersion savedVersion = documentPersistenceService.save(document, version);
+            DocumentVersion savedVersion = mode == UploadMode.NEW_VERSION
+                    ? documentVersionService.append(document, version)
+                    : documentPersistenceService.save(document, version);
+                scheduleParsing(savedVersion);
             return toResponse(document, savedVersion, false);
         } catch (RuntimeException exception) {
             boolean duplicateConflict = isDuplicateConflict(exception);
@@ -184,6 +219,18 @@ public class DocumentUploadService {
         return false;
     }
 
+    private void scheduleParsing(DocumentVersion version) {
+        try {
+            documentParsingService.parseAsync(version.getId());
+        } catch (RuntimeException exception) {
+            try {
+                documentParsingService.markSchedulingFailure(version.getId(), exception);
+            } catch (RuntimeException statusException) {
+                log.error("无法记录解析调度失败状态，versionId={}", version.getId(), statusException);
+            }
+        }
+    }
+
     private UploadDocumentResponse findDuplicate(Long deptId, String sha256) {
         Document existing = documentMapper.selectBySha256InDept(deptId, sha256);
         if (existing == null) {
@@ -211,6 +258,17 @@ public class DocumentUploadService {
                 version.getSha256(),
                 version.getVersionNo(),
                 duplicate);
+    }
+
+    private static UploadMode normalizeUploadMode(String uploadMode) {
+        if (!StringUtils.hasText(uploadMode)) {
+            return UploadMode.NEW_DOCUMENT;
+        }
+        try {
+            return UploadMode.valueOf(uploadMode.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new BizException(400, "不支持的上传模式: " + uploadMode);
+        }
     }
 
     private static String normalizeCategory(String fileCategory) {

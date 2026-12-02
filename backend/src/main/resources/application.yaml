@@ -3,6 +3,13 @@ spring:
     import: optional:file:.env[.properties],optional:file:../.env[.properties]
   application:
     name: backend
+  ai:
+    dashscope:
+      api-key: ${AI_DASHSCOPE_API_KEY}
+      embedding:
+        options:
+          model: qwen3.7-text-embedding-flash
+          dimensions: 1024
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/docai}
     username: ${DB_USERNAME:docai}

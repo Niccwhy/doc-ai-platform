@@ -5,5 +5,8 @@ import jakarta.validation.constraints.NotNull;
 
 import java.util.List;
 
-public record ImportAttachmentsRequest(@NotEmpty List<@NotNull Long> attachmentIds) {
+public record ImportAttachmentsRequest(
+        @NotEmpty List<@NotNull Long> attachmentIds,
+        String uploadMode,
+        Long targetDocumentId) {
 }

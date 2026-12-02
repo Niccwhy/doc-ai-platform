@@ -93,3 +93,62 @@
 | `POST` | `/api/v1/emails/{emailId}/ignore` | 忽略邮件及尚未处理的附件 |
 
 邮件状态为 `UNPROCESSED`、`PROCESSED`、`IGNORED`；附件状态还包括处理中、导入失败等内部状态。成功导入的附件通过 `document_version_id` 追溯对应版本。
+
+## 七、文件版本追加
+
+手动上传和邮件附件导入都由用户显式指定入库方式，系统不自动判断文件是哪个旧文件的更新版本。
+
+手动上传参数：
+
+```text
+POST /api/v1/documents
+file：文件
+fileCategory：SOURCE 或 TEMPLATE，默认 SOURCE
+uploadMode：NEW_DOCUMENT（默认）或 NEW_VERSION
+targetDocumentId：uploadMode=NEW_VERSION 时必填
+```
+
+邮件附件导入请求体：
+
+```json
+{
+  "attachmentIds": [1, 2],
+  "uploadMode": "NEW_VERSION",
+  "targetDocumentId": 100
+}
+```
+
+版本追加规则：
+
+- `NEW_DOCUMENT` 创建新的 `document` 和版本 1。
+- `NEW_VERSION` 在 `targetDocumentId` 指定的文档下追加版本，版本号递增。
+- 附加到旧版本的任务状态变为 `NEEDS_RERUN`；结构化抽取数据和活文档历史版本保留供追溯，并按任务状态判断是否有效。任务导出文件仅在请求时生成并直接下载，不作为持久化产物保存。
+- 旧版本文件、解析块和历史任务记录保持不变。
+
+版本查询：
+
+```text
+GET /api/v1/documents/{documentId}/versions
+```
+
+该接口返回每个版本的 `parseStatus`：`UPLOADED`、`PARSING`、`PARSED` 或 `FAILED`。新上传和新版本追加成功后自动提交后台解析；解析块和 1024 维 Embedding 向量按 `document_version_id` 保存。
+
+## 八、部门标签库与文档打标
+
+标签接口仅允许当前部门的 `ADMIN`、`DISPATCHER` 调用。部门 ID 从登录上下文读取，跨部门或已删除文档按资源不存在处理。标签名会去除首尾空格，同一部门内不可重名。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/v1/tags` | 查询当前部门标签库 |
+| `POST` | `/api/v1/tags` | 创建标签，JSON：`{"tagName":"合同"}` |
+| `PATCH` | `/api/v1/tags/{tagId}` | 重命名标签，JSON：`{"tagName":"采购合同"}` |
+| `DELETE` | `/api/v1/tags/{tagId}` | 删除标签及其文档关联 |
+| `GET` | `/api/v1/documents/{documentId}/tags` | 查询文档标签 |
+| `POST` | `/api/v1/documents/{documentId}/tags/{tagId}` | 给文档添加标签 |
+| `DELETE` | `/api/v1/documents/{documentId}/tags/{tagId}` | 从文档移除标签 |
+
+文档标签关联的重复添加和移除均按幂等成功处理。标签名称不能为空且不超过 64 个字符；创建或重命名为部门内已存在名称时返回业务冲突码 `409`。
+
+## 九、任务结果导出
+
+EXTRACT_FILL 的抽取结果 Excel、模板回填文件，以及 EDIT_DOC 的 Word/PDF 导出，均由用户请求时生成并通过 HTTP 文件下载响应直接返回。导出文件不写入 MinIO、`document` 或 `document_version`；结构化抽取数据和活文档 JSON 版本仍保存在数据库中。下载接口需按任务所属部门和用户权限校验，响应设置正确的 `Content-Type` 和 `Content-Disposition`。具体下载路由随任务 API 一并定义。

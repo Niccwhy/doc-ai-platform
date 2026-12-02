@@ -1,89 +1,50 @@
 # 项目开发 Roadmap
 
-> 说明：本Roadmap仅为开发参考，实际开发中可能会根据需求变更进行调整。  
-> `##整体流程`部分不可编辑，保持不变；具体落实步骤可写在 `##TODO`中。
-
-**全局架构约束**：多部门隔离（带 `dept_id`）、逻辑删除（仅 `deleted_at`）、物理文件进 MinIO，活文档 JSON 进 PostgreSQL。
-
-## 整体流程
-
-### 阶段一：基座搭建与资产入库
-
-- [ ] **1.1 基础环境与配置**
-    - [x] 编写 `docker-compose.yml` 启动 PG 与 MinIO。（人类）
-    - [ ] 执行建表 SQL，初始化基础部门与用户数据。（人类）
-- [ ] **1.2 鉴权与多租户**
-    - [ ] 配置 Spring Security + JWT 登录认证。
-    - [ ] 实现请求拦截器，将用户上下文（`userId`, `deptId`）注入当前线程。（AI 生成，人类审查）
-- [ ] **1.3 手动上传与去重**
-    - [ ] 实现文件上传接口，计算 SHA256 并在同部门内校验去重。
-    - [ ] 对接 MinIO SDK，将文件流写入对应目录（如 `dept/1/source/`）。（AI 生成，人类审查事务）
-- [ ] **1.4 邮件拉取与暂存**
-    - [ ] 配置 IMAP，手动拉取部门邮箱附件。
-- [ ] **1.5 文件版本控制**
-    - [ ] 解析分配员的操作，对比新旧文件，向 `document_version` 追加 V2 记录。确保旧版本文件及其解析块不受影响。（人类主导，AI 辅助）
-
-### 阶段二：任务流转与 AI 抽取
-
-- [ ] **2.1 任务状态机与分发**
-    - [ ] 实现任务创建接口（关联文件范围、Schema、模板）。
-    - [ ] 实现任务状态流转（`PENDING` -> `PROCESSING` -> `COMPLETED/FAILED`）及自动分配逻辑。（AI 生成，人类审查状态约束）
-- [ ] **2.2 文档解析与向量化**
-    - [ ] 封装 Apache Tika 接口，将入库文件解析为 `document_block` 结构（区分段落/表格）。
-    - [ ] 调用 Embedding 模型，将文本块向量化并写入 pgvector。（AI 生成，人类审查切块策略）
-- [ ] **2.3 异步执行与实时推送**
-    - [ ] 配置 `@Async` 线程池，异步执行耗时的解析与 AI 处理。
-    - [ ] 使用 SSE (`SseEmitter`) 将后台任务的执行进度实时推送给前端。（AI 生成，人类排查连接泄漏）
-- [ ] **2.4 EXTRACT 抽取任务**
-    - [ ] 结合 pgvector 检索与 LLM API，按 Schema 提取字段。
-    - [ ] 解析大模型返回结果，写入 `extract_result` 表，并确保带有置信度与证据块 ID。（人类主导 Prompt 设计，AI 写调用代码）
-- [ ] **2.5 FILL 填表任务**
-    - [ ] 读取模板占位符坐标。
-    - [ ] 利用 Apache POI，将抽取数据回填至 Word/Excel 模板，生成最终物理文件上传至 MinIO。（AI 生成，人类解决复杂格式兼容）
-
-### 阶段三：活文档协作与复核
-- [ ] **3.1 JSON 树结构设计与生成**
-    - [ ] 定义包含证据溯源（references）的富文本 JSON 结构。
-    - [ ] 驱动 LLM 生成包含溯源标记的 EDIT_DOC 活文档。
-- [ ] **3.2 前端编辑器开发**
-    - [ ] 开发解析 JSON 的富文本渲染页面。
-    - [ ] 实现段落级溯源标记的交互（点击高亮并展示原文档证据）。
-- [ ] **3.3 活文档修改与导出**
-    - [ ] 实现手动编辑或自然语言修改后的版本追加（V1 -> V2）。
-    - [ ] 实现将 JSON 树渲染并导出为 Word/PDF 文件。
-
-### 阶段四：测试与交付
-- [ ] **4.1 单元测试编写**
-    - [ ] 使用 JUnit 5 + Mockito 覆盖越权拦截、状态机异常流转等核心逻辑。
-- [ ] **4.2 前后端联调与闭环**
-    - [ ] 修复接口对接问题，跑通“分配 -> 抽取 -> 复核 -> 归档”的完整流程。
-- [ ] **4.3 指标验证**
-    - [ ] 使用官方样本集测试填表准确率（>80%）和处理耗时（<90s）。
-- [ ] **4.4 文档撰写与答辩准备**
-    - [ ] 生成需求分析、数据库设计、接口文档及最终测试报告。
-
+> 编写格式：在对应任务行下方使用 `>` 引用块记录实际完成的变更及迁移脚本；代码/脚本已完成时勾选为 `[x]`，目标环境执行或端到端验收未完成时仍单独列为待验证。
 
 ## TODO
 
-### 1.2 鉴权与多租户（已实现，待人类审查）
-- 认证方式：JWT（HS256），登录接口 `POST /api/v1/auth/login`；Token Claims 包含 `uid`、`deptId`、`role`，默认有效期 120 分钟。
-- 配置项：`security.jwt.secret`、`security.jwt.expiration-minutes`，均可通过环境变量 `JWT_SECRET`、`JWT_EXPIRATION_MINUTES` 覆盖。
-- 上下文注入：`JwtAuthenticationFilter` 解析 Token 后写入 `UserContextHolder`（ThreadLocal）与 Spring SecurityContext，请求结束统一清理；未登录/无效 Token 返回 401 的 `Result` 结构。
-- 访问控制：除 `/api/v1/auth/login` 和 `/error` 外全部接口需要认证；角色以 `ROLE_{role}` 形式写入权限集合，后续可接入 `@PreAuthorize`。
-- 待后续：异步线程池上下文传递、SSE 鉴权、刷新 Token。
+状态说明：`已完成` 表示代码或文档已实现；`待验证` 表示实现尚未通过目标环境或端到端验证；`未完成` 表示功能尚未实现；`待讨论` 表示需要先确认产品或技术决策。
 
-### 1.3 手动上传与去重（已实现，待人类审查）
-- 上传接口：`POST /api/v1/documents`（multipart：`file`、`fileCategory`，默认 `SOURCE`，仅允许 `SOURCE/TEMPLATE`）。
-- 去重规则：流式计算 SHA-256，在同部门内按 `document_version.sha256 + is_current=1 + document.deleted_at IS NULL` 判重；命中直接返回已有记录并标记 `duplicate=true`，不重复写 MinIO。
-- 存储路径：`dept/{deptId}/source|template/{uuid}.{ext}`，桶名默认 `docai`，首次上传时自动建桶。
-- 事务：文件元数据与版本记录写入在同一事务内完成。
-- 待后续：并发去重唯一约束、标签关联、上传后自动解析、MinIO 写入失败时的补偿删除。
+### 已完成
 
-### 1.4 手动邮件发现与附件导入（已实现，待人类配置测试邮箱）
-- 手动接口：`POST /api/v1/emails/discover` 查询当前部门启用邮箱的新邮件；`GET /api/v1/emails` 和 `GET /api/v1/emails/{id}` 查看已发现邮件及附件元信息。
-- 发现阶段：Jakarta Mail IMAPS 只读取邮件元信息、文本正文和附件头信息，不读取附件内容、不上传 MinIO；`last_uid + uid_validity` 仅表示元信息发现游标。
-- 逐附件操作：`POST /api/v1/emails/{id}/attachments/import` 导入选中附件；单个附件以 MIME `part_id` 定位，同名附件可区分；忽略接口记录用户选择。
-- 入库：所选附件上传至 `dept/{deptId}/source/`，创建 `document` 和 `document_version`（`source_type=EMAIL`），附件行保存 `document_version_id`。
-- 状态与幂等：邮件记录 `UNPROCESSED/PROCESSED/IGNORED`；附件记录 `UNPROCESSED/IMPORTING/IMPORTED/IGNORED/FAILED`；元信息写入与游标更新在同一事务内，附件导入失败可重试。
-- 旧 `email_pending` 表保留但新流程不再使用。
-- 待后续：附件流式读取与硬性大小限制、邮箱 UIDVALIDITY 变化场景的真实邮箱验证、导入失败告警、历史 `email_pending` 数据清理。
+- [x] **基础环境与鉴权**：Docker Compose 配置 PostgreSQL 和 MinIO；实现 JWT 登录、请求用户上下文、多部门访问校验和基于角色的接口限制。基础数据初始化及目标环境部署状态仍需核实。
+- [x] **手动文件入库**：`POST /api/v1/documents` 支持 `SOURCE`/`TEMPLATE`、按部门 SHA-256 去重、MinIO 部门目录隔离，并在新版本入库后触发异步解析。
+- [x] **文件版本追加**：支持 `NEW_DOCUMENT` 和 `NEW_VERSION`；追加时校验同部门目标文件、递增版本、保留旧文件和解析块。关联旧版本的任务会标记为 `NEEDS_RERUN`；历史产物保留，过期性按任务状态判断。
+- [x] **部门标签**：使用 `sys_tag` 和 `document_tag_rel` 实现部门标签 CRUD 及文档打标，含跨部门校验和幂等关联处理。
+- [x] **手动邮件发现与附件导入**：支持发现邮件、查看邮件/附件元信息、选择性导入或忽略；以 UIDVALIDITY/UID 和 MIME `part_id` 处理幂等与同名附件，导入附件可选择新建文件或追加版本。
+- [x] **解析与向量化代码**：异步解析文本及 Excel 内容，切块后调用 DashScope `qwen3.7-text-embedding-flash`，按 1024 维写入 pgvector；解析、向量化和写入失败会标记版本失败。已有解析、邮件、上传和 Embedding 单元测试代码。
+- [x] **任务表迁移脚本**：已完成任务名称、描述、任务类型和旧物理导出关联字段的迁移脚本。
+	> 直接新增非空 `task.task_name` 和可空 `task.description`；任务类型约束改为 `EXTRACT_FILL`/`EDIT_DOC`，不做存量行回填或类型转换；删除旧 `result_doc_id` 外键及列，保留 `result_editable_doc_id`。迁移文件：`sql/03_document_and_task_migration.sql`。目标数据库是否已执行仍见“待验证”。
+
+### 待验证
+
+- [ ] **数据库迁移**：确认目标数据库已应用 `sql/02_document_dedup_and_manual_email_import.sql` 和 `sql/03_document_and_task_migration.sql`；初始化脚本中的 `vector(1536)` 由迁移调整为 `vector(1024)`。迁移会清空旧向量，需安排已有文档重新解析/向量化。
+- [ ] **DashScope 依赖与调用**：确认 `spring-ai-alibaba-starter-dashscope:2.0.3.0` 在实际 Maven 仓库可解析、Spring Boot 版本兼容、API Key 配置有效，且 `qwen3.7-text-embedding-flash` 实际返回 1024 维。
+- [ ] **端到端验收**：在目标环境验证上传、MinIO 读取、解析、向量写入和状态更新；验证真实邮箱 UIDVALIDITY 变化和邮件附件失败重试。现有单元测试尚未运行通过的记录。
+- [ ] **安全与一致性复核**：复核任务 `NEEDS_RERUN` 对历史结果有效性的统一判定、并发去重/版本追加，以及异步任务失败后的恢复与告警策略。
+
+### 未完成
+
+- [ ] **资产浏览与文件预览/下载**：增加部门文件列表、详情、预览和下载 API，并进行后端部门权限校验。当前文档 Controller 只有上传和版本列表；MinIO 读取接口目前用于解析，不构成用户文件访问 API。
+- [ ] **证据定位元数据**：解析块增加源位置，例如 PDF 页码、DOCX 段落范围、Excel sheet/行列，使证据点击可定位到源文件。当前 block 仅有块序号、文本和表格 JSON。
+- [ ] **任务管理与分配**：实现任务创建、列表/详情、文件版本范围关联、Schema/模板选择、处理员负载查询、手动/自动分配、跳过分配和状态机。任务表迁移已新增必填名称、可空描述，并将任务类型统一为 `EXTRACT_FILL`/`EDIT_DOC`；数据库已有表结构，但缺少任务 Controller/Service。
+- [ ] **Schema 管理**：实现 Schema 的查询、创建、更新及部门隔离；支持选择已有 Schema。AI 对话生成和从模板解析生成 Schema 需在方案确认后实现。
+- [ ] **RAG 与 EXTRACT_FILL**：在单个任务中按授权文件版本范围检索 pgvector，完成字段级 LLM 抽取、置信度和证据 block 写入、结果查看及人工修改（设置 `is_modified`）；若任务配置模板，则继续完成 Word/Excel 回填。检索必须在服务端限定部门和任务授权版本。
+- [ ] **任务结果直接下载**：抽取结果 Excel、模板回填文件、活文档 Word/PDF 均按请求生成并通过 HTTP 下载响应返回；不保存至 MinIO 或文档资产库。数据库保留结构化抽取结果和活文档版本 JSON。
+- [ ] **执行进度与实时推送**：实现异步任务执行、进度状态以及 SSE 或轮询接口；补齐断线、重连、失败和超时处理。
+- [ ] **活文档服务与编辑器**：定义版本化 JSON 文档模型，实现生成、手动编辑、保存新版本、历史版本查询、回滚、证据引用校验和 Word/PDF 导出；增加对应 Controller/Service 与前端编辑界面。
+- [ ] **OpenAPI 文档**：当前尚未引入 Springdoc；添加与 Spring Boot 兼容的依赖，生成 Swagger UI/OpenAPI JSON，并决定文档接口采用认证还是开发环境公开。
+- [ ] **测试与交付**：执行现有 Maven 定向测试和完整后端测试；补充任务状态机、部门越权、版本并发、RAG 过滤、活文档版本冲突及导出的测试；完成前后端闭环和性能/质量指标评估。
+
+### 待讨论确定
+
+- [ ] **文件预览方案**：源文件预览格式及 Office 转 PDF 的转换服务；证据侧栏展示解析 block，并通过哪些源位置元数据跳转定位。
+- [ ] **活文档 JSON 规范与编辑器**：采用 TipTap/ProseMirror JSON，还是定义独立业务 AST；确定 `schemaVersion`、稳定节点 ID、证据引用结构及格式迁移策略。
+- [ ] **AI 编辑协议**：模型返回全文 JSON，还是返回基于稳定节点 ID 的操作/替换补丁。建议传输层采用可校验操作，服务端应用后保存完整 JSON 快照。
+- [ ] **AI prompt设计、输出格式规范和代码校验**：确认抽取字段、置信度、证据块 ID 的输出格式；确认活文档 AI 编辑的 prompt 设计、输出 JSON 结构和校验规则。
+- [ ] **活文档版本策略**：只保留线性版本链，还是允许从历史版本分支编辑；明确回滚是新建版本还是切换 head，以及多人并发编辑时的冲突响应和用户处理流程。建议版本不可变，并采用 `baseVersionId` 乐观锁。
+- [ ] **自定义渲染样式**：只提供内置主题时不新增表；若用户需要创建、保存、共享和版本化自定义样式，再设计部门隔离的样式表，并决定活文档版本是否保存样式快照。
+- [ ] **RAG 策略**：确认 chunk 粒度与表格文本化方式、Top-K、是否混合关键词检索/重排、查询按文档还是按字段生成，以及采用的聊天模型和成本/延迟限制。
+- [ ] **遗留导出类别**：任务表的 `result_doc_id` 已由迁移移除；初始化脚本仍允许 `document.file_category=EXPORT`。确认是否保留该通用类别，或在后续迁移中移除；不要修改已运行的初始化脚本。
+- [ ] **导出及验收标准**：确认 Word/PDF 模板和渲染样式范围、Excel 下载格式，以及准确率、耗时和真实邮箱验收指标。

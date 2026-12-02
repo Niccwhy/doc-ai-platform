@@ -3,6 +3,7 @@ package cn.edu.zjut.backend.document;
 import cn.edu.zjut.backend.document.controller.DocumentController;
 import cn.edu.zjut.backend.document.dto.UploadDocumentResponse;
 import cn.edu.zjut.backend.document.service.DocumentUploadService;
+import cn.edu.zjut.backend.document.service.DocumentVersionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -22,17 +23,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DocumentControllerTest {
 
     private DocumentUploadService documentUploadService;
+    private DocumentVersionService documentVersionService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         documentUploadService = mock(DocumentUploadService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new DocumentController(documentUploadService)).build();
+        documentVersionService = mock(DocumentVersionService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                new DocumentController(documentUploadService, documentVersionService)).build();
     }
 
     @Test
     void shouldUploadMultipartFile() throws Exception {
-        when(documentUploadService.upload(any(), eq("SOURCE"))).thenReturn(new UploadDocumentResponse(
+        when(documentUploadService.upload(any(), eq("SOURCE"), eq("NEW_DOCUMENT"), eq(null))).thenReturn(new UploadDocumentResponse(
                 1L, 2L, "合同.pdf", "SOURCE", 5L, "a".repeat(64), 1, false));
         MockMultipartFile file = new MockMultipartFile(
                 "file", "合同.pdf", "application/pdf", "hello".getBytes(StandardCharsets.UTF_8));
@@ -48,7 +52,7 @@ class DocumentControllerTest {
 
     @Test
     void shouldPassFileCategoryToService() throws Exception {
-        when(documentUploadService.upload(any(), eq("TEMPLATE"))).thenReturn(new UploadDocumentResponse(
+        when(documentUploadService.upload(any(), eq("TEMPLATE"), eq("NEW_DOCUMENT"), eq(null))).thenReturn(new UploadDocumentResponse(
                 3L, 4L, "模板.docx", "TEMPLATE", 8L, "b".repeat(64), 1, false));
         MockMultipartFile file = new MockMultipartFile(
                 "file", "模板.docx", "application/octet-stream", "template".getBytes(StandardCharsets.UTF_8));

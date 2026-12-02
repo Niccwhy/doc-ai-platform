@@ -44,7 +44,8 @@ public class EmailController {
     @PostMapping("/{emailId}/attachments/import")
     public Result<List<UploadDocumentResponse>> importAttachments(
             @PathVariable Long emailId, @Valid @RequestBody ImportAttachmentsRequest request) {
-        return Result.success(emailManagementService.importAttachments(emailId, request.attachmentIds()));
+        return Result.success(emailManagementService.importAttachments(
+                emailId, request.attachmentIds(), request.uploadMode(), request.targetDocumentId()));
     }
 
     @PostMapping("/{emailId}/attachments/{attachmentId}/ignore")

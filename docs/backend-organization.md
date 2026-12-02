@@ -97,7 +97,7 @@ module/
 
 ### `fill/`
 
-负责读取 Word/Excel 模板、填充抽取结果并生成导出文件。生成的物理文件通过 `storage/` 保存，并写入 `document` 和 `document_version`。
+负责 EXTRACT_FILL 流程中的模板解析和回填。读取 Word/Excel 模板、填充结构化抽取结果，并在用户请求导出时生成文件流直接下载；任务结果导出不调用 `storage/`，不写入 `document`、`document_version` 或 MinIO。
 
 ### `editable/`
 
@@ -129,7 +129,8 @@ Controller
         -> LlmService
 
 TaskService
-    -> 根据 taskType 调用 ExtractService / FillService / EditableService
+    -> 根据 taskType 调用 ExtractFillService / EditableService
+        ExtractFillService -> RagService -> LlmService -> 可选 FillService
 ```
 
 约束：
@@ -138,6 +139,7 @@ TaskService
 - Entity 不调用 Service 或其他基础设施。
 - 业务模块之间通过 Service 接口协作，不直接访问对方 Mapper。
 - `storage/` 不负责文档业务，只负责对象存储。
+- `storage/` 仅保存源文件、模板等持久化资产；任务结果导出通过 HTTP 下载响应返回，不写入 MinIO。
 - `parsing/` 不负责任务状态流转，只返回解析结果并由任务模块更新状态。
 
 ## 6. 数据映射注意事项

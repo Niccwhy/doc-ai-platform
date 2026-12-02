@@ -16,11 +16,12 @@ public class Task {
     private Long deptId;
     private Long creatorId;
     private Long assigneeId;
+    private String taskName;
+    private String description;
     private String taskType;
     private Long schemaId;
     private Long templateDocId;
     private String status;
-    private Long resultDocId;
     private Long resultEditableDocId;
     private LocalDateTime createdAt;
     private LocalDateTime completedAt;
