@@ -33,8 +33,8 @@ class DocumentEmbeddingServiceTest {
         float[] vector = new float[1024];
         vector[0] = 0.25f;
         List<ParsedBlock> blocks = List.of(
-                new ParsedBlock("PARAGRAPH", "有内容", null),
-                new ParsedBlock("PARAGRAPH", "  ", null));
+                new ParsedBlock("PARAGRAPH", "有内容", null, null),
+                new ParsedBlock("PARAGRAPH", "  ", null, null));
         when(embeddingModel.embed(List.of("有内容"))).thenReturn(List.of(vector));
 
         List<String> embeddings = documentEmbeddingService.embed(blocks);
@@ -50,13 +50,13 @@ class DocumentEmbeddingServiceTest {
         when(embeddingModel.embed(List.of("有内容"))).thenReturn(List.of(new float[3]));
 
         assertThrows(IllegalStateException.class, () -> documentEmbeddingService.embed(
-                List.of(new ParsedBlock("PARAGRAPH", "有内容", null))));
+                List.of(new ParsedBlock("PARAGRAPH", "有内容", null, null))));
     }
 
     @Test
     void shouldNotCallModelWhenAllBlocksAreBlank() {
         List<String> embeddings = documentEmbeddingService.embed(
-                List.of(new ParsedBlock("PARAGRAPH", "", null)));
+                List.of(new ParsedBlock("PARAGRAPH", "", null, null)));
 
         assertNull(embeddings.get(0));
         verify(embeddingModel, never()).embed(org.mockito.ArgumentMatchers.<String>anyList());

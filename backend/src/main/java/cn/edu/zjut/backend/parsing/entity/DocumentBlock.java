@@ -18,6 +18,7 @@ public class DocumentBlock {
     private String blockType;
     private String content;
     private String tableJson;
+    private String sourceLocation;
     private String embedding;
     private LocalDateTime createdAt;
 }

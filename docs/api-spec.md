@@ -152,3 +152,90 @@ GET /api/v1/documents/{documentId}/versions
 ## 九、任务结果导出
 
 EXTRACT_FILL 的抽取结果 Excel、模板回填文件，以及 EDIT_DOC 的 Word/PDF 导出，均由用户请求时生成并通过 HTTP 文件下载响应直接返回。导出文件不写入 MinIO、`document` 或 `document_version`；结构化抽取数据和活文档 JSON 版本仍保存在数据库中。下载接口需按任务所属部门和用户权限校验，响应设置正确的 `Content-Type` 和 `Content-Disposition`。具体下载路由随任务 API 一并定义。
+
+## 十、部门资产浏览
+
+资产浏览接口对所有已登录角色开放，部门 ID 从登录上下文读取。跨部门或已删除文件按资源不存在（`404`）处理。
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/documents?fileCategory=SOURCE&keyword=合同&pageNo=1&pageSize=10` | 分页查询当前部门文件，可按分类和文件名关键字筛选 |
+| `GET` | `/api/v1/documents/{documentId}` | 查询文件详情，包含版本历史、当前版本和部门标签 |
+| `GET` | `/api/v1/documents/{documentId}/preview?versionId=20` | 查询指定版本的解析块；不传 `versionId` 时使用当前版本 |
+| `GET` | `/api/v1/documents/{documentId}/download?versionId=20` | 从 MinIO 流式下载指定版本文件；不传 `versionId` 时下载当前版本 |
+
+`fileCategory` 支持 `SOURCE`、`TEMPLATE`、`EXPORT`；`pageNo` 默认 1，`pageSize` 默认 10，最大 100。列表返回统一分页结构。
+
+预览返回示例：
+
+```json
+{
+  "documentId": 10,
+  "fileName": "合同.pdf",
+  "versionId": 20,
+  "versionNo": 1,
+  "parseStatus": "PARSED",
+  "blocks": [
+    {
+      "blockId": 100,
+      "blockIndex": 3,
+      "blockType": "PARAGRAPH",
+      "content": "合同金额为人民币 100 万元。",
+      "tableJson": null,
+      "sourceLocation": {"type": "PDF", "pageNo": 2}
+    }
+  ]
+}
+```
+
+解析块 `sourceLocation` 结构：
+
+- PDF：`{"type":"PDF","pageNo":2}`
+- DOCX 段落：`{"type":"DOCX","paragraphStart":12,"paragraphEnd":12}`
+- DOCX 表格：`{"type":"DOCX","tableIndex":0,"rowStart":0,"rowEnd":24}`
+- Excel：`{"type":"EXCEL","sheetName":"Sheet1","rowStart":0,"rowEnd":24,"columnStart":0,"columnEnd":5}`
+- 纯文本：`{"type":"TEXT","paragraphStart":0,"paragraphEnd":0}`
+
+下载接口成功时直接返回文件二进制流，不包裹 `Result`；失败时返回统一 `Result` 错误结构。
+
+## 十一、任务管理与分配
+
+任务管理接口按部门隔离。`ADMIN`、`DISPATCHER` 可创建、查看部门内全部任务并执行分配；`PROCESSOR` 只能查看和更新分配给自己的任务。任务状态只能通过状态接口变更，不允许直接写库。
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| `POST` | `/api/v1/tasks` | 创建任务，关联文件版本范围、Schema 和可选模板 |
+| `GET` | `/api/v1/tasks?status=PENDING&taskType=EXTRACT_FILL&assigneeId=5&pageNo=1&pageSize=10` | 分页查询任务；处理员强制只返回自己的任务 |
+| `GET` | `/api/v1/tasks/{taskId}` | 查询任务详情，包含文件范围、Schema、模板和流转日志 |
+| `GET` | `/api/v1/tasks/{taskId}/documents` | 查询任务关联的文件版本范围 |
+| `GET` | `/api/v1/tasks/workload` | 查询部门内处理员的活跃任务数和历史任务总数（仅 ADMIN/DISPATCHER） |
+| `POST` | `/api/v1/tasks/{taskId}/assign` | 手动分配，JSON：`{"assigneeId":5}` |
+| `POST` | `/api/v1/tasks/{taskId}/auto-assign` | 按活跃任务数最少自动分配处理员 |
+| `POST` | `/api/v1/tasks/{taskId}/skip-assignment` | 跳过或清除分配，任务保持 `PENDING`/`NEEDS_RERUN` |
+| `PATCH` | `/api/v1/tasks/{taskId}/status` | 状态流转，JSON：`{"status":"PROCESSING"}` |
+
+创建任务请求示例：
+
+```json
+{
+  "taskName": "二季度合同抽取",
+  "description": "提取合同关键字段",
+  "taskType": "EXTRACT_FILL",
+  "schemaId": 8,
+  "templateDocId": 12,
+  "documents": [
+    {"documentId": 10, "documentVersionId": 20},
+    {"documentId": 11, "documentVersionId": 22}
+  ],
+  "assigneeId": null
+}
+```
+
+约束：
+
+- `EXTRACT_FILL` 必须选择 `schemaId`，`templateDocId` 可选且必须是当前部门的 `TEMPLATE` 文件。
+- `EDIT_DOC` 不使用 `schemaId` 和 `templateDocId`。
+- 同一任务中每个文件只能关联一个版本；文件和版本必须属于当前部门。
+- 指定 `assigneeId` 时，该用户必须是当前部门启用状态的处理员。
+- 任务状态流转：`PENDING → PROCESSING`、`PROCESSING → COMPLETED/FAILED`、`FAILED → PROCESSING`、`NEEDS_RERUN → PROCESSING`；未分配任务不能进入 `PROCESSING`。
+- 创建、手动分配、自动分配、跳过分配和状态变更均写入 `task_log`。任务日志动作包括 `CREATE`、`ASSIGN`、`AUTO_ASSIGN`、`SKIP_ASSIGNMENT`、`STATUS_CHANGE`。

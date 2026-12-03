@@ -1,5 +1,11 @@
 # 数据库变更日志
 
+## 2026-12-03 - 解析块源位置元数据
+
+- `document_block` 新增可空 `source_location JSONB`，保存解析块在源文件中的位置：PDF 页码、DOCX 段落/表格行范围、Excel sheet 与行列范围、纯文本段落序号。
+- 该字段只在新解析块写入时生成；历史解析块保持为空，需要重新解析后获得定位能力。
+- 迁移脚本：`sql/04_document_block_source_location.sql`
+
 ## 2026-12-02 - 任务类型与名称字段调整
 
 - 任务类型由 `EXTRACT`/`FILL` 合并为 `EXTRACT_FILL`，保留 `EDIT_DOC`；更新 `chk_task_type`，目标库无业务数据，无需转换存量行。

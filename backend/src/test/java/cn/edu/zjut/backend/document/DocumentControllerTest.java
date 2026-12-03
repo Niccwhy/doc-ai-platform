@@ -2,6 +2,7 @@ package cn.edu.zjut.backend.document;
 
 import cn.edu.zjut.backend.document.controller.DocumentController;
 import cn.edu.zjut.backend.document.dto.UploadDocumentResponse;
+import cn.edu.zjut.backend.document.service.DocumentAssetService;
 import cn.edu.zjut.backend.document.service.DocumentUploadService;
 import cn.edu.zjut.backend.document.service.DocumentVersionService;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,14 +25,16 @@ class DocumentControllerTest {
 
     private DocumentUploadService documentUploadService;
     private DocumentVersionService documentVersionService;
+    private DocumentAssetService documentAssetService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         documentUploadService = mock(DocumentUploadService.class);
         documentVersionService = mock(DocumentVersionService.class);
+        documentAssetService = mock(DocumentAssetService.class);
         mockMvc = MockMvcBuilders.standaloneSetup(
-                new DocumentController(documentUploadService, documentVersionService)).build();
+                new DocumentController(documentUploadService, documentVersionService, documentAssetService)).build();
     }
 
     @Test
