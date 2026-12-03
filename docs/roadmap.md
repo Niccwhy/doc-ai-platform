@@ -16,19 +16,22 @@
 - [x] **解析与向量化代码**：异步解析文本及 Excel 内容，切块后调用 DashScope `qwen3.7-text-embedding-flash`，按 1024 维写入 pgvector；解析、向量化和写入失败会标记版本失败。已有解析、邮件、上传和 Embedding 单元测试代码。
 - [x] **任务表迁移脚本**：已完成任务名称、描述、任务类型和旧物理导出关联字段的迁移脚本。
 	> 直接新增非空 `task.task_name` 和可空 `task.description`；任务类型约束改为 `EXTRACT_FILL`/`EDIT_DOC`，不做存量行回填或类型转换；删除旧 `result_doc_id` 外键及列，保留 `result_editable_doc_id`。迁移文件：`sql/03_document_and_task_migration.sql`。目标数据库是否已执行仍见“待验证”。
+- [x] **资产浏览与文件预览/下载**：新增部门文件分页列表、文件详情、解析内容预览和 MinIO 流式下载 API；全部以登录用户部门作为隔离条件。
+	> 接口：`GET /api/v1/documents`、`GET /api/v1/documents/{documentId}`、`GET /api/v1/documents/{documentId}/preview`、`GET /api/v1/documents/{documentId}/download`。列表支持分类、文件名关键字和分页；详情返回版本历史与标签；预览按版本返回解析块及源位置；下载通过 `StreamingResponseBody` 返回并设置 `Content-Disposition`。跨部门或已删除文件按资源不存在处理。
+- [x] **证据定位元数据**：解析块新增 `source_location`，记录 PDF 页码、DOCX 段落/表格行范围、Excel sheet 与行列范围和纯文本段落序号。
+	> 迁移文件：`sql/04_document_block_source_location.sql`。解析器按文件类型生成统一 JSON 结构；预览接口原样返回，供前端证据点击定位。DOCX 使用 paragraphStart/paragraphEnd；表格使用 tableIndex/rowStart/rowEnd；Excel 使用 sheetName/rowStart/rowEnd/columnStart/columnEnd。
+- [x] **任务管理与分配**：实现任务创建、列表/详情、文件版本范围关联、Schema/模板选择、处理员负载查询、手动/自动/跳过分配和状态机。
+	> 新增 `TaskController`/`TaskService`。创建任务时校验文件版本、Schema、模板和处理员均属于当前部门；`EXTRACT_FILL` 必须选择 Schema，`EDIT_DOC` 不使用 Schema/模板。处理员只能查看和更新分配给自己的任务；分配员可查看部门处理员负载并手动或按最小负载自动分配。状态流转限制为 `PENDING→PROCESSING`、`PROCESSING→COMPLETED/FAILED`、`FAILED/NEEDS_RERUN→PROCESSING`，所有创建、分配和状态变更写入 `task_log`。
 
 ### 待验证
 
-- [ ] **数据库迁移**：确认目标数据库已应用 `sql/02_document_dedup_and_manual_email_import.sql` 和 `sql/03_document_and_task_migration.sql`；初始化脚本中的 `vector(1536)` 由迁移调整为 `vector(1024)`。迁移会清空旧向量，需安排已有文档重新解析/向量化。
+- [ ] **数据库迁移**：确认目标数据库已应用 `sql/02_document_dedup_and_manual_email_import.sql`、`sql/03_document_and_task_migration.sql` 和 `sql/04_document_block_source_location.sql`；初始化脚本中的 `vector(1536)` 由迁移调整为 `vector(1024)`。迁移会清空旧向量，需安排已有文档重新解析/向量化。
 - [ ] **DashScope 依赖与调用**：确认 `spring-ai-alibaba-starter-dashscope:2.0.3.0` 在实际 Maven 仓库可解析、Spring Boot 版本兼容、API Key 配置有效，且 `qwen3.7-text-embedding-flash` 实际返回 1024 维。
 - [ ] **端到端验收**：在目标环境验证上传、MinIO 读取、解析、向量写入和状态更新；验证真实邮箱 UIDVALIDITY 变化和邮件附件失败重试。现有单元测试尚未运行通过的记录。
 - [ ] **安全与一致性复核**：复核任务 `NEEDS_RERUN` 对历史结果有效性的统一判定、并发去重/版本追加，以及异步任务失败后的恢复与告警策略。
 
 ### 未完成
 
-- [ ] **资产浏览与文件预览/下载**：增加部门文件列表、详情、预览和下载 API，并进行后端部门权限校验。当前文档 Controller 只有上传和版本列表；MinIO 读取接口目前用于解析，不构成用户文件访问 API。
-- [ ] **证据定位元数据**：解析块增加源位置，例如 PDF 页码、DOCX 段落范围、Excel sheet/行列，使证据点击可定位到源文件。当前 block 仅有块序号、文本和表格 JSON。
-- [ ] **任务管理与分配**：实现任务创建、列表/详情、文件版本范围关联、Schema/模板选择、处理员负载查询、手动/自动分配、跳过分配和状态机。任务表迁移已新增必填名称、可空描述，并将任务类型统一为 `EXTRACT_FILL`/`EDIT_DOC`；数据库已有表结构，但缺少任务 Controller/Service。
 - [ ] **Schema 管理**：实现 Schema 的查询、创建、更新及部门隔离；支持选择已有 Schema。AI 对话生成和从模板解析生成 Schema 需在方案确认后实现。
 - [ ] **RAG 与 EXTRACT_FILL**：在单个任务中按授权文件版本范围检索 pgvector，完成字段级 LLM 抽取、置信度和证据 block 写入、结果查看及人工修改（设置 `is_modified`）；若任务配置模板，则继续完成 Word/Excel 回填。检索必须在服务端限定部门和任务授权版本。
 - [ ] **任务结果直接下载**：抽取结果 Excel、模板回填文件、活文档 Word/PDF 均按请求生成并通过 HTTP 下载响应返回；不保存至 MinIO 或文档资产库。数据库保留结构化抽取结果和活文档版本 JSON。
@@ -39,7 +42,7 @@
 
 ### 待讨论确定
 
-- [ ] **文件预览方案**：源文件预览格式及 Office 转 PDF 的转换服务；证据侧栏展示解析 block，并通过哪些源位置元数据跳转定位。
+- [ ] **文件预览方案**：当前采用解析块视图预览并依据 `source_location` 定位；是否引入 Office 转 PDF 的页级渲染服务仍待确定。
 - [ ] **活文档 JSON 规范与编辑器**：采用 TipTap/ProseMirror JSON，还是定义独立业务 AST；确定 `schemaVersion`、稳定节点 ID、证据引用结构及格式迁移策略。
 - [ ] **AI 编辑协议**：模型返回全文 JSON，还是返回基于稳定节点 ID 的操作/替换补丁。建议传输层采用可校验操作，服务端应用后保存完整 JSON 快照。
 - [ ] **AI prompt设计、输出格式规范和代码校验**：确认抽取字段、置信度、证据块 ID 的输出格式；确认活文档 AI 编辑的 prompt 设计、输出 JSON 结构和校验规则。

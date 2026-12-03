@@ -32,6 +32,7 @@ public class DocumentBlockPersistenceService {
             block.setBlockType(parsedBlock.blockType());
             block.setContent(parsedBlock.content());
             block.setTableJson(parsedBlock.tableJson());
+            block.setSourceLocation(parsedBlock.sourceLocation());
             block.setEmbedding(embeddings.get(blockIndex));
             documentBlockMapper.insertParsedBlock(block);
         }

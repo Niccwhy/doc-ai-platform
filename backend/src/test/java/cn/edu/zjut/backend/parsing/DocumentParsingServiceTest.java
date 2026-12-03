@@ -52,7 +52,7 @@ class DocumentParsingServiceTest {
         version.setStorageKey("dept/3/source/file.pdf");
         Document document = new Document();
         document.setFileName("文件.pdf");
-        List<ParsedBlock> blocks = List.of(new ParsedBlock("PARAGRAPH", "文本内容", null));
+        List<ParsedBlock> blocks = List.of(new ParsedBlock("PARAGRAPH", "文本内容", null, null));
         List<String> embeddings = List.of("[0.1]");
         when(documentVersionMapper.claimForParsing(22L)).thenReturn(1);
         when(documentVersionMapper.selectById(22L)).thenReturn(version);
