@@ -10,6 +10,9 @@ spring:
         options:
           model: qwen3.7-text-embedding-flash
           dimensions: 1024
+      chat:
+        options:
+          model: ${AI_DASHSCOPE_CHAT_MODEL:qwen-plus}
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/docai}
     username: ${DB_USERNAME:docai}

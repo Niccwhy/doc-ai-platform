@@ -21,6 +21,7 @@ backend/src/main/java/cn/edu/zjut/backend/
 ├── BackendApplication.java
 ├── common/                 # Result、分页对象等通用模型
 ├── config/                 # Spring、MyBatis-Plus、异步、MinIO 等配置
+├── ai/                     # DashScope Chat 调用基础设施
 ├── exception/              # 业务异常和全局异常处理
 ├── security/               # JWT、用户上下文、部门权限
 ├── auth/                   # 用户、部门、角色和邮箱配置
@@ -91,6 +92,10 @@ module/
 
 负责文本块向量化、Embedding 调用和 pgvector 相似度检索。向量类型处理、相似度 SQL 和切块策略集中在此模块。
 
+### `ai/`
+
+负责通过 Spring AI `ChatClient` 调用 DashScope。`AiChatService` 每次只处理当前请求的 system/user prompt，不保存对话历史、不访问业务数据库；Prompt 组装、Schema 校验和结果持久化由 `extract/`、`editable/` 等业务模块负责。
+
 ### `extract/`
 
 负责抽取 Schema、Prompt、LLM 调用和 `extract_result`。每个字段结果必须保留置信度和证据块 ID。
@@ -126,11 +131,11 @@ Controller
         -> StorageService
         -> ParsingService
         -> RagService
-        -> LlmService
+        -> AiChatService
 
 TaskService
     -> 根据 taskType 调用 ExtractFillService / EditableService
-        ExtractFillService -> RagService -> LlmService -> 可选 FillService
+        ExtractFillService -> RagService -> AiChatService -> 可选 FillService
 ```
 
 约束：
