@@ -40,6 +40,45 @@ public interface TaskMapper extends BaseMapper<Task> {
                          @Param("completedAt") LocalDateTime completedAt);
 
     /**
+     * 原子领取 EDIT_DOC 任务，首次生成、失败重试或 RERUN 前调用。
+     */
+    @Update("""
+            UPDATE task
+            SET status = 'PROCESSING',
+                completed_at = NULL
+            WHERE id = #{taskId}
+              AND dept_id = #{deptId}
+              AND task_type = 'EDIT_DOC'
+              AND status IN ('PENDING', 'FAILED', 'NEEDS_RERUN')
+            """)
+    int claimForEditable(@Param("taskId") Long taskId, @Param("deptId") Long deptId);
+
+    @Update("""
+            UPDATE task
+            SET result_editable_doc_id = #{editableDocId}
+            WHERE id = #{taskId}
+              AND dept_id = #{deptId}
+              AND result_editable_doc_id IS NULL
+            """)
+    int updateResultEditableDoc(@Param("taskId") Long taskId,
+                                @Param("deptId") Long deptId,
+                                @Param("editableDocId") Long editableDocId);
+
+    @Update("""
+            UPDATE task
+            SET status = #{status},
+                completed_at = #{completedAt}
+            WHERE id = #{taskId}
+              AND dept_id = #{deptId}
+              AND task_type = 'EDIT_DOC'
+              AND status = 'PROCESSING'
+            """)
+    int finishEditable(@Param("taskId") Long taskId,
+                       @Param("deptId") Long deptId,
+                       @Param("status") String status,
+                       @Param("completedAt") LocalDateTime completedAt);
+
+    /**
      * 查询部门内启用处理员的当前任务负载及历史任务总量。
      */
     @Select("""
