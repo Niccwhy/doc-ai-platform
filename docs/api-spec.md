@@ -239,3 +239,87 @@ EXTRACT_FILL 的抽取结果 Excel、模板回填文件，以及 EDIT_DOC 的 Wo
 - 指定 `assigneeId` 时，该用户必须是当前部门启用状态的处理员。
 - 任务状态流转：`PENDING → PROCESSING`、`PROCESSING → COMPLETED/FAILED`、`FAILED → PROCESSING`、`NEEDS_RERUN → PROCESSING`；未分配任务不能进入 `PROCESSING`。
 - 创建、手动分配、自动分配、跳过分配和状态变更均写入 `task_log`。任务日志动作包括 `CREATE`、`ASSIGN`、`AUTO_ASSIGN`、`SKIP_ASSIGNMENT`、`STATUS_CHANGE`。
+
+## 十二、Schema 管理
+
+Schema 接口按部门隔离。`ADMIN`、`DISPATCHER` 可创建、更新和删除；本部门已登录用户可查询。`schema_json` 必须符合 `docs/内部格式规范.md`，根节点为 `object`，字段 key 使用小写 snake_case，暂不支持 `$ref`、`oneOf`、`anyOf` 等关键字。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/schemas` | 查询本部门 Schema 列表 |
+| `GET` | `/api/v1/schemas/{schemaId}` | 查询 Schema 详情 |
+| `POST` | `/api/v1/schemas` | 创建 Schema |
+| `PUT` | `/api/v1/schemas/{schemaId}` | 更新 Schema；已被任务引用时返回 `409` |
+| `DELETE` | `/api/v1/schemas/{schemaId}` | 删除 Schema；已被任务引用时返回 `409` |
+
+创建/更新请求示例：
+
+```json
+{
+  "name": "采购合同抽取",
+  "promptText": "金额只取合同正文中明确标注的总价",
+  "schemaJson": {
+    "type": "object",
+    "title": "采购合同信息",
+    "properties": {
+      "contract_no": {
+        "type": "string",
+        "title": "合同编号",
+        "description": "合同正文中明确标注的合同编号"
+      }
+    }
+  }
+}
+```
+
+同一部门内 Schema 名称唯一，重复时返回 `409`。
+
+## 十三、EXTRACT_FILL 执行与结果
+
+只有 `EXTRACT_FILL` 任务可以执行；任务必须关联 Schema，且所有源文件版本都已解析完成（`parse_status = PARSED`）。执行入口为异步：接口先原子领取任务并置为 `PROCESSING`，后台完成查询生成、RAG 检索、P1 模型抽取、响应校验和结果落库。任务状态通过 `GET /api/v1/tasks/{taskId}` 轮询。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/v1/tasks/{taskId}/execute` | 触发 EXTRACT_FILL 抽取，返回 `PROCESSING` |
+| `GET` | `/api/v1/tasks/{taskId}/extract-results` | 查询抽取结果及证据 |
+| `PATCH` | `/api/v1/tasks/{taskId}/extract-results/{resultId}` | 人工修改结果值，设置 `is_modified = 1` |
+
+执行权限：`ADMIN`、`DISPATCHER` 或当前任务处理员；`PROCESSOR` 只能执行和查看分配给自己的任务。
+
+结果查询返回示例：
+
+```json
+{
+  "resultId": 100,
+  "schemaPath": "/basic_info/contract_no",
+  "instancePath": "",
+  "value": "PO-2026-001",
+  "status": "FOUND",
+  "confidence": 0.98,
+  "isModified": 0,
+  "documentId": 10,
+  "evidence": [
+    {
+      "blockId": 17,
+      "documentId": 10,
+      "documentVersionId": 20,
+      "fileName": "合同.pdf",
+      "blockIndex": 3,
+      "blockType": "PARAGRAPH",
+      "content": "合同编号：PO-2026-001",
+      "sourceLocation": {"type": "PDF", "pageNo": 2}
+    }
+  ]
+}
+```
+
+人工修改请求体：
+
+```json
+{"value": "PO-2026-002"}
+```
+
+- `value` 必须符合该字段在 Schema 中的类型和枚举约束；传 `null` 时结果状态改为 `NOT_FOUND`。
+- 只有 `COMPLETED` 或 `FAILED` 状态的任务允许人工修改；`PROCESSING` 时返回 `409`。
+- 重新执行时保留 `is_modified = 1` 的人工修改，不覆盖用户已确认的值。
+- 证据块 ID 必须来自本次对应字段的 RAG 检索结果；服务端会校验后再落库。

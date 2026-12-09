@@ -6,11 +6,38 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Mapper
 public interface TaskMapper extends BaseMapper<Task> {
+
+    /**
+     * 原子领取 EXTRACT_FILL 任务，避免重复点击并发执行。
+     */
+    @Update("""
+            UPDATE task
+            SET status = 'PROCESSING',
+                completed_at = NULL
+            WHERE id = #{taskId}
+              AND dept_id = #{deptId}
+              AND task_type = 'EXTRACT_FILL'
+              AND status IN ('PENDING', 'FAILED', 'NEEDS_RERUN')
+            """)
+    int claimForExtraction(@Param("taskId") Long taskId, @Param("deptId") Long deptId);
+
+    @Update("""
+            UPDATE task
+            SET status = #{status},
+                completed_at = #{completedAt}
+            WHERE id = #{taskId}
+              AND status = 'PROCESSING'
+            """)
+    int finishExtraction(@Param("taskId") Long taskId,
+                         @Param("status") String status,
+                         @Param("completedAt") LocalDateTime completedAt);
 
     /**
      * 查询部门内启用处理员的当前任务负载及历史任务总量。

@@ -1,5 +1,14 @@
 # 数据库变更日志
 
+## 2026-12-09 - 抽取结果结构与证据关联
+
+- `extract_result` 从平铺字段改为规范结构：`field_key` 重命名为 `schema_path` 并扩展长度，`field_value` 重命名为 `value_json` 并转为 JSONB，新增 `instance_path` 和 `status`。
+- `document_id` 改为可空，用于 `NOT_FOUND` 等没有来源文档的结果。
+- 新增 `extract_result_evidence` 保存一个结果对应的多个证据块；旧的 `evidence_block_id` 数据会先迁入新表再删除列。
+- 新增 `(task_id, schema_path, instance_path)` 唯一索引，保证同一任务同一字段路径只保留一条结果。
+- `extract_schema` 新增 `(dept_id, name)` 唯一索引，避免部门内 Schema 重名。
+- 迁移脚本：`sql/05_extract_result_and_evidence.sql`
+
 ## 2026-12-03 - 解析块源位置元数据
 
 - `document_block` 新增可空 `source_location JSONB`，保存解析块在源文件中的位置：PDF 页码、DOCX 段落/表格行范围、Excel sheet 与行列范围、纯文本段落序号。

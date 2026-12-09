@@ -16,10 +16,11 @@ public class ExtractResult {
     private Long id;
     private Long taskId;
     private Long documentId;
-    private String fieldKey;
-    private String fieldValue;
+    private String schemaPath;
+    private String instancePath;
+    private String valueJson;
+    private String status;
     private BigDecimal confidence;
-    private Long evidenceBlockId;
     private Integer isModified;
     private LocalDateTime createdAt;
 }
