@@ -30,18 +30,26 @@
 
 ### 待验证
 
-- [ ] **数据库迁移**：确认目标数据库已应用 `sql/02_document_dedup_and_manual_email_import.sql`、`sql/03_document_and_task_migration.sql` 和 `sql/04_document_block_source_location.sql`；初始化脚本中的 `vector(1536)` 由迁移调整为 `vector(1024)`。迁移会清空旧向量，需安排已有文档重新解析/向量化。
+- [ ] **数据库迁移**：确认目标数据库已应用 `sql/02_document_dedup_and_manual_email_import.sql`、`sql/03_document_and_task_migration.sql`、`sql/04_document_block_source_location.sql` 和 `sql/05_extract_result_and_evidence.sql`；初始化脚本中的 `vector(1536)` 由迁移调整为 `vector(1024)`。迁移会清空旧向量，需安排已有文档重新解析/向量化。
 - [ ] **DashScope 依赖与调用**：确认 `spring-ai-alibaba-starter-dashscope:2.0.3.0` 在实际 Maven 仓库可解析、Spring Boot 版本兼容、`ChatClient.Builder` 自动配置和 Chat 模型调用可用；验证 API Key 配置有效，且 `qwen3.7-text-embedding-flash` 实际返回 1024 维。
-- [ ] **端到端验收**：在目标环境验证上传、MinIO 读取、解析、向量写入和状态更新；验证真实邮箱 UIDVALIDITY 变化和邮件附件失败重试。现有单元测试尚未运行通过的记录。
+- [ ] **端到端验收**：在目标环境验证上传、MinIO 读取、解析、向量写入和状态更新；验证真实邮箱 UIDVALIDITY 变化和邮件附件失败重试。完整测试套件仍有 3 个存量失败（JWT 测试配置、IMAP 元数据断言、MyBatis-Plus lambda cache）；新增抽取相关 19 个测试已通过。
+- [ ] **EXTRACT_FILL P1 端到端验收**：应用 `sql/05_extract_result_and_evidence.sql` 后，用真实 DashScope Key 验证 Schema 创建、任务异步执行、RAG 检索、P1 模型输出校验、结果查询和人工修改；确认数组字段、NOT_FOUND/AMBIGUOUS 状态和证据引用在真实数据上符合预期。
+- [ ] **EDIT_DOC 端到端验收**：配置真实 DashScope Key 后验证 P2 检索规划、P3 首次生成、P4 diff 编辑、手动保存、版本回滚、P5/P6 RERUN 和显式完成任务；确认模型生成的补丁能通过严格应用器和 Tiptap/证据校验。
 - [ ] **安全与一致性复核**：复核任务 `NEEDS_RERUN` 对历史结果有效性的统一判定、并发去重/版本追加，以及异步任务失败后的恢复与告警策略。
 
 ### 未完成
 
 - [ ] **Schema 管理**：实现 Schema 的查询、创建、更新及部门隔离；支持选择已有 Schema。AI 对话生成和从模板解析生成 Schema 需在方案确认后实现。
-- [ ] **EXTRACT_FILL 业务闭环**：按 Schema 字段/数组组生成检索查询，调用 RAG 与 LLM 完成字段级抽取、置信度和证据 block 写入、结果查看及人工修改（设置 `is_modified`）；可导出提取结果为 Excel。继续确保检索只覆盖服务端授权的部门和任务文件版本。
-- [ ] **任务结果直接下载**：抽取结果 Excel、活文档 Word/PDF 均按请求生成并通过 HTTP 下载响应返回；不保存至 MinIO 或文档资产库。数据库保留结构化抽取结果和活文档版本 JSON。
+- [x] **EXTRACT_FILL P1 字段抽取与结果管理**：按 Schema 字段/数组组生成检索查询，调用 RAG 与 LLM 完成字段级抽取、置信度和证据 block 写入、结果查看及人工修改（设置 `is_modified`）。检索只覆盖服务端授权的部门和任务文件版本。
+	> 本轮实现范围（P1）：新增 Schema 最小 CRUD；按 `docs/内部格式规范.md` 与 `docs/prompt定义.md` 的 P1 协议实现确定性查询生成、RAG 检索、无状态 LLM 抽取、响应严格校验和结果落库；新增任务异步执行入口与结果查询/人工修改接口。`extract_result` 按规范迁移为 `schema_path + instance_path + value_json + status`，并新增 `extract_result_evidence` 支持多证据。模板回填、Excel 导出、EDIT_DOC 和 SSE 不在本轮。
+- [x] **抽取结果 Excel 导出**：按请求生成“抽取结果 + 证据”两个 sheet 的 xlsx 并直接下载，不写入 MinIO 或文档资产库。
+	> 接口：`GET /api/v1/tasks/{taskId}/extract-results/export`。新增 `ExtractExcelExportService`，包含字段值、状态、置信度、人工修改标记、证据块和 `sourceLocation`；对以 `= + - @` 开头的值做公式注入转义。已有单元测试。
+- [ ] **模板回填**：Word/Excel 模板的占位符语法、数组明细行规则和模板格式范围尚未确定，待约定后实现。
+- [ ] **活文档结果直接下载**：活文档 Word/PDF 均按请求生成并通过 HTTP 下载响应返回；不保存至 MinIO 或文档资产库。数据库保留结构化抽取结果和活文档版本 JSON。
 - [ ] **执行进度与实时推送**：实现异步任务执行、进度状态以及 SSE 或轮询接口；补齐断线、重连、失败和超时处理。
-- [ ] **活文档服务与编辑器**：按 `docs/内部格式规范.md` 实现 Tiptap JSON 版本化文档、unified diff 安全应用、生成、手动编辑、保存新版本、历史版本查询，以及按线性 `version_no` 回滚并删除目标之后版本；RERUN 成功时追加新版本而不删除历史。补齐证据引用校验、Word/PDF 导出、Controller/Service 与前端编辑界面。
+- [x] **EDIT_DOC 后端核心闭环**：按 `docs/内部格式规范.md` 实现 Tiptap JSON 版本化文档、严格 unified diff、首次生成、AI 编辑、手动保存、版本历史、回滚、RERUN（P5+P6）、证据引用校验和显式完成任务。
+	> 本轮实现首次生成（P2+P3）、AI 编辑（P2+P4）、手动保存、版本历史、回滚、RERUN（P5+P6）、显式完成任务；AI 调用采用同步接口，unified diff 使用自研严格应用器。新增 `EditableDocController`、`EditableDocService`、`EditableAiService`、`TiptapJsonValidator`、`CanonicalJsonSerializer`、`UnifiedDiffApplier` 和 `EditableEvidenceService`。
+- [ ] **活文档导出与前端编辑器**：补齐 Word/PDF 导出、前端 Tiptap 编辑器、证据渲染和样式主题。
 - [ ] **OpenAPI 文档**：当前尚未引入 Springdoc；添加与 Spring Boot 兼容的依赖，生成 Swagger UI/OpenAPI JSON，并决定文档接口采用认证还是开发环境公开。
 - [ ] **测试与交付**：执行现有 Maven 定向测试和完整后端测试；补充任务状态机、部门越权、版本并发、RAG 过滤、活文档版本冲突及导出的测试；完成前后端闭环和性能/质量指标评估。
 

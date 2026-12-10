@@ -239,3 +239,169 @@ EXTRACT_FILL 的抽取结果 Excel、模板回填文件，以及 EDIT_DOC 的 Wo
 - 指定 `assigneeId` 时，该用户必须是当前部门启用状态的处理员。
 - 任务状态流转：`PENDING → PROCESSING`、`PROCESSING → COMPLETED/FAILED`、`FAILED → PROCESSING`、`NEEDS_RERUN → PROCESSING`；未分配任务不能进入 `PROCESSING`。
 - 创建、手动分配、自动分配、跳过分配和状态变更均写入 `task_log`。任务日志动作包括 `CREATE`、`ASSIGN`、`AUTO_ASSIGN`、`SKIP_ASSIGNMENT`、`STATUS_CHANGE`。
+
+## 十二、Schema 管理
+
+Schema 接口按部门隔离。`ADMIN`、`DISPATCHER` 可创建、更新和删除；本部门已登录用户可查询。`schema_json` 必须符合 `docs/内部格式规范.md`，根节点为 `object`，字段 key 使用小写 snake_case，暂不支持 `$ref`、`oneOf`、`anyOf` 等关键字。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/v1/schemas` | 查询本部门 Schema 列表 |
+| `GET` | `/api/v1/schemas/{schemaId}` | 查询 Schema 详情 |
+| `POST` | `/api/v1/schemas` | 创建 Schema |
+| `PUT` | `/api/v1/schemas/{schemaId}` | 更新 Schema；已被任务引用时返回 `409` |
+| `DELETE` | `/api/v1/schemas/{schemaId}` | 删除 Schema；已被任务引用时返回 `409` |
+
+创建/更新请求示例：
+
+```json
+{
+  "name": "采购合同抽取",
+  "promptText": "金额只取合同正文中明确标注的总价",
+  "schemaJson": {
+    "type": "object",
+    "title": "采购合同信息",
+    "properties": {
+      "contract_no": {
+        "type": "string",
+        "title": "合同编号",
+        "description": "合同正文中明确标注的合同编号"
+      }
+    }
+  }
+}
+```
+
+同一部门内 Schema 名称唯一，重复时返回 `409`。
+
+## 十三、EXTRACT_FILL 执行与结果
+
+只有 `EXTRACT_FILL` 任务可以执行；任务必须关联 Schema，且所有源文件版本都已解析完成（`parse_status = PARSED`）。执行入口为异步：接口先原子领取任务并置为 `PROCESSING`，后台完成查询生成、RAG 检索、P1 模型抽取、响应校验和结果落库。任务状态通过 `GET /api/v1/tasks/{taskId}` 轮询。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/v1/tasks/{taskId}/execute` | 触发 EXTRACT_FILL 抽取，返回 `PROCESSING` |
+| `GET` | `/api/v1/tasks/{taskId}/extract-results` | 查询抽取结果及证据 |
+| `GET` | `/api/v1/tasks/{taskId}/extract-results/export` | 生成并下载抽取结果 Excel |
+| `PATCH` | `/api/v1/tasks/{taskId}/extract-results/{resultId}` | 人工修改结果值，设置 `is_modified = 1` |
+
+Excel 导出会生成两个 sheet：
+
+- `抽取结果`：结果 ID、字段路径、实例路径、字段值、状态、置信度、人工修改、文档 ID、证据块 ID
+- `证据`：结果 ID、字段路径、实例路径、块 ID、文档 ID、版本 ID、文件名、块序号、块类型、内容、源位置
+
+导出文件按请求生成并通过 `Content-Disposition` 下载，不写入 MinIO、`document` 或 `document_version`。以 `= + - @` 开头的字段值会做公式注入转义。
+
+执行权限：`ADMIN`、`DISPATCHER` 或当前任务处理员；`PROCESSOR` 只能执行和查看分配给自己的任务。
+
+结果查询返回示例：
+
+```json
+{
+  "resultId": 100,
+  "schemaPath": "/basic_info/contract_no",
+  "instancePath": "",
+  "value": "PO-2026-001",
+  "status": "FOUND",
+  "confidence": 0.98,
+  "isModified": 0,
+  "documentId": 10,
+  "evidence": [
+    {
+      "blockId": 17,
+      "documentId": 10,
+      "documentVersionId": 20,
+      "fileName": "合同.pdf",
+      "blockIndex": 3,
+      "blockType": "PARAGRAPH",
+      "content": "合同编号：PO-2026-001",
+      "sourceLocation": {"type": "PDF", "pageNo": 2}
+    }
+  ]
+}
+```
+
+人工修改请求体：
+
+```json
+{"value": "PO-2026-002"}
+```
+
+- `value` 必须符合该字段在 Schema 中的类型和枚举约束；传 `null` 时结果状态改为 `NOT_FOUND`。
+- 只有 `COMPLETED` 或 `FAILED` 状态的任务允许人工修改；`PROCESSING` 时返回 `409`。
+- 重新执行时保留 `is_modified = 1` 的人工修改，不覆盖用户已确认的值。
+- 证据块 ID 必须来自本次对应字段的 RAG 检索结果；服务端会校验后再落库。
+
+## 十四、EDIT_DOC 活文档
+
+EDIT_DOC 任务通过以下接口生成、编辑和版本化活文档。所有接口按任务所属部门隔离，`ADMIN`、`DISPATCHER` 或当前任务处理员可调用；`PROCESSOR` 只能操作分配给自己的任务。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/v1/tasks/{taskId}/editable-doc/generate` | 首次生成活文档，返回版本 1 |
+| `GET` | `/api/v1/tasks/{taskId}/editable-doc` | 查询当前活文档和最新版本 |
+| `GET` | `/api/v1/tasks/{taskId}/editable-doc/versions` | 查询全部版本 |
+| `POST` | `/api/v1/tasks/{taskId}/editable-doc/edit` | 自然语言 AI 编辑，追加版本 |
+| `PUT` | `/api/v1/tasks/{taskId}/editable-doc` | 手动保存，追加版本 |
+| `POST` | `/api/v1/tasks/{taskId}/editable-doc/rollback` | 回滚到指定版本 |
+| `POST` | `/api/v1/tasks/{taskId}/editable-doc/rerun` | 刷新过时证据并追加版本 |
+| `POST` | `/api/v1/tasks/{taskId}/editable-doc/complete` | 标记任务完成 |
+
+首次生成请求：
+
+```json
+{
+  "title": "采购合同摘要",
+  "command": "根据源文件生成一份采购合同摘要，保留合同编号、签订日期和采购明细"
+}
+```
+
+AI 编辑请求：
+
+```json
+{
+  "baseVersionId": 200,
+  "command": "把合同编号加粗，并补充付款期限"
+}
+```
+
+手动保存请求：
+
+```json
+{
+  "baseVersionId": 200,
+  "content": {
+    "type": "doc",
+    "content": [
+      {
+        "type": "paragraph",
+        "attrs": {"id": "d284f696-2489-4c8f-b477-38f09c630d04"},
+        "content": [{"type": "text", "text": "合同编号：PO-2026-001"}]
+      }
+    ]
+  }
+}
+```
+
+回滚请求：
+
+```json
+{"targetVersionId": 200}
+```
+
+RERUN 请求：
+
+```json
+{"baseVersionId": 200}
+```
+
+约束：
+
+- `content` 使用 Tiptap/ProseMirror JSON；服务端包装为 `{"schemaVersion":1,"editor":"tiptap","content":...}` 后保存。
+- 所有保存都追加新版本，不原地修改历史版本；`baseVersionId` 与当前版本不一致时返回 `409`。
+- 回滚删除目标版本之后的所有版本；RERUN 成功追加新版本，不删除历史。
+- `evidence` Mark 只能引用该任务授权文件版本中的解析块，服务端会校验 `documentId`、`documentVersionId`、`blockId` 三元组。
+- 节点 ID 由服务端补全或校正；重复/非法 ID 会被替换，不允许客户端伪造。
+- 首次生成时任务进入 `PROCESSING`；用户显式调用 `complete` 后任务变为 `COMPLETED`、活文档变为 `FINAL`。
+- 源文件版本追加后任务变为 `NEEDS_RERUN`；调用 `rerun` 成功后任务回到 `PROCESSING`，仍可继续编辑或再次完成。
+- Word/PDF 导出不在本接口范围内。
